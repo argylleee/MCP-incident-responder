@@ -1,0 +1,25 @@
+# Runs inside the incident-lab WSL system only. Ports answer on this PC, not on the network.
+name: incident-lab
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.20
+    restart: unless-stopped
+    ports: ["127.0.0.1:5678:5678"]
+    extra_hosts: ["orders-api.lab.test:host-gateway"]
+    environment:
+      GENERIC_TIMEZONE: UTC
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+    volumes: ["n8n-data:/home/node/.n8n"]
+  mailer:
+    image: python:3.13-alpine
+    restart: unless-stopped
+    command: python /app/app.py
+    ports: ["127.0.0.1:8090:8090"]
+    environment:
+      PYTHONUNBUFFERED: "1"
+      MAILER_TOKEN: lab-only
+    volumes: ["./mailer/app.py:/app/app.py:ro"]
+volumes:
+  n8n-data:
