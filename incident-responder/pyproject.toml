@@ -20,5 +20,5 @@ packages = ["src/incident_mcp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "evals"]
 anyio_mode = "auto"

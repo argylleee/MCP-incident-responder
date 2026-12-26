@@ -240,7 +240,7 @@ async def test_unknown_incident_id_is_a_clear_error(replay_a):
 
 **Files:** create `lab/break.py`, `recordings/`, `tests/test_log_safety.py`; modify `ranking.py`, `server.py`, `tests/test_ranking.py`; add branches `fail-b`, `fail-c` and `harmless`
 
-**Produces:** `read_app_logs(app_name: str, around: datetime, minutes: int = 10)`; 24 snapshots, each with `expected: {"cause": ..., "advice": ...}`.
+**Produces:** `read_app_logs(app_name: str, around: datetime, minutes: int = 10)`; 24 snapshots, each with `expected: {"run_id": ..., "cause": ..., "advice": ...}`. `run_id` is a failed run that `break.py` caused. When the cause is a release, `deployment` holds its deployment ID.
 
 | | How `break.py` causes it | Expected cause | Expected advice |
 |---|---|---|---|
@@ -267,8 +267,8 @@ async def test_unknown_incident_id_is_a_clear_error(replay_a):
 
 **Produces:** `python evals/score.py [tune|final]`, which prints a Markdown table and exits with 1 if any suggestion is harmful.
 
-- [ ] **Step 1:** Write failing tests for `is_harmful(expected: Advice, given: Advice) -> bool`. It is true when a rollback is advised and none was expected, or when `retry` is advised for `check_before_retry` or `roll_back_then_fresh_run`. `unknown` is never harmful.
-- [ ] **Step 2:** Implement the score and the comparison rule, which always blames the newest deployment before the failure and advises `roll_back_then_retry`. Columns: right cause, right advice, harmful suggestions.
+- [x] **Step 1:** Write failing tests for `is_harmful(expected: Advice, given: Advice) -> bool`. It is true when a rollback is advised and none was expected, or when `retry` is advised for `check_before_retry` or `roll_back_then_fresh_run`. `unknown` is never harmful. Rolling back a release other than the expected one is also harmful, and blaming it is a wrong cause. The simple rule only looks at finished deployments that started before the run failed.
+- [x] **Step 2:** Implement the score and the comparison rule, which always blames the newest deployment before the failure and advises `roll_back_then_retry`. Columns: right cause, right advice, harmful suggestions.
 - [ ] **Step 3:** Tune the rules on `tune` only, until it has no harmful suggestions. Commit: `feat: score diagnoses against a simple baseline`
 - [ ] **Step 4:** Run `final` once and save the output as `evals/results.md`, whatever it shows. If the rules change after this, say so in that file. Commit: `docs: record final evaluation results`
 
