@@ -117,8 +117,8 @@ def save_snapshot(source, path: Path, since: datetime, expected: dict) -> None
 def clean(text: str, limit: int = 2000) -> str
 ```
 
-- [ ] **Step 1:** Save one real failed run and one deployment list from the lab as test fixtures. Check these field names against them before writing the parser: `data.resultData.error`, `data.resultData.lastNodeExecuted`, `data.resultData.runData`, `workflowData.nodes`, `fqdn`, `restart_only`, `configuration_diff`.
-- [ ] **Step 2:** Write the failing tests:
+- [ ] **Step 1:** Save one real failed run and one deployment list from the lab as test fixtures. Check these field names against them before writing the parser: `data.resultData.error`, `data.resultData.lastNodeExecuted`, `data.resultData.runData`, `workflowData.nodes`, `fqdn`, `restart_only`, `configuration_hash`. Coolify 4.7.13 never returns `configuration_diff`, so `settings_changed` compares `configuration_hash` with the previous successful deployment. Until the lab is available, the fixtures are provisional and written from the source code of both tools. Replace them before Task 4 records anything.
+- [x] **Step 2:** Write the failing tests:
 
 ```python
 def test_failed_run_names_step_host_and_status(failed_run_json):
@@ -152,9 +152,9 @@ def test_clean_hides_secrets(text):
     assert "hunter2" not in clean(text) and "abc123xyz" not in clean(text)
 ```
 
-- [ ] **Step 3:** Run `pytest -q`. Expected: import errors.
-- [ ] **Step 4:** Implement. `runs` follows `nextCursor` to the end. `finished_at` falls back to `updated_at`. `save_snapshot` passes every error and log line through `clean`. `ReplaySource.retry` and `roll_back` return IDs starting with `simulated-`.
-- [ ] **Step 5:** Run `pytest -q`. Expected: all pass. Commit: `feat: read n8n runs and coolify deployments`
+- [x] **Step 3:** Run `pytest -q`. Expected: import errors.
+- [x] **Step 4:** Implement. `runs` follows `nextCursor` to the end. `finished_at` falls back to `updated_at`. `save_snapshot` passes every error and log line through `clean`. `ReplaySource.retry` and `roll_back` return IDs starting with `simulated-`.
+- [x] **Step 5:** Run `pytest -q`. Expected: all pass. Commit: `feat: read n8n runs and coolify deployments`
 
 ---
 

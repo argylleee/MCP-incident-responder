@@ -1,0 +1,35 @@
+{
+  "id": "101", "finished": false, "mode": "trigger", "status": "error",
+  "retryOf": null, "retrySuccessId": null, "waitTill": null,
+  "startedAt": "2026-12-25T10:05:00.000Z", "stoppedAt": "2026-12-25T10:05:01.200Z",
+  "workflowId": "wf1", "storedAt": "db",
+  "workflowData": {
+    "id": "wf1", "name": "Confirm orders",
+    "nodes": [
+      {"name": "Every minute", "type": "n8n-nodes-base.scheduleTrigger", "parameters": {}},
+      {"name": "Get new orders", "type": "n8n-nodes-base.httpRequest",
+       "parameters": {"url": "http://orders-api.lab.test/orders?status=new"}},
+      {"name": "Send email", "type": "n8n-nodes-base.httpRequest",
+       "parameters": {"method": "POST", "url": "http://mailer:8090/send"}},
+      {"name": "Confirm order", "type": "n8n-nodes-base.httpRequest",
+       "parameters": {"method": "POST", "url": "=http://orders-api.lab.test/orders/{{ $json.id }}/confirm"}}
+    ]
+  },
+  "data": {
+    "resultData": {
+      "lastNodeExecuted": "Send email",
+      "error": {
+        "name": "NodeApiError",
+        "message": "Your request is invalid or could not be processed by the service",
+        "description": "field 'to' is required",
+        "httpCode": "422",
+        "messages": ["422 - {\"error\":\"field 'to' is required\"}"]
+      },
+      "runData": {
+        "Send email": [{"startTime": 1798193100300, "executionIndex": 2, "executionStatus": "error"}],
+        "Get new orders": [{"startTime": 1798193100100, "executionIndex": 1, "executionStatus": "success"}],
+        "Every minute": [{"startTime": 1798193100000, "executionIndex": 0, "executionStatus": "success"}]
+      }
+    }
+  }
+}
