@@ -90,3 +90,14 @@ One request sent just after version 2 was marked `finished` timed out while Cool
 ## 5. Test apps
 
 `orders-api` and `mailer` passed a local check: health, order list, confirm, wrong token (401), missing address (422), and email count.
+
+## 6. Approval dialog (partly checked 26 December 2026)
+
+Tested with `lab/approval_check.py` in the Claude desktop app (Claude Code 2.1.358), on a PC without the lab.
+
+| Who started the turn | Result |
+|---|---|
+| Another Claude session | The app could not show the question and cancelled it after 2 seconds. The tool got `not approved: cancel`. |
+| A person typing in the session | The question appeared, and the approval reached the tool. |
+
+Each case was tried once. Declining in the app has not been tried yet. A retry or rollback may therefore be refused when nobody typed the request, for example in a scheduled run.
