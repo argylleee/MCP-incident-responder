@@ -77,7 +77,7 @@ This is a go or no-go test. If Coolify cannot deploy and roll back here, stop an
 - [x] **Step 7:** Deploy it with the domain `http://orders-api.lab.test`. `curl -H "Host: orders-api.lab.test" http://localhost/health` must return 200.
 - [x] **Step 8:** Push a second commit and deploy it. Call `GET /applications/{uuid}/rollback-images`, then `POST /applications/{uuid}/rollback` with the first commit. The app must serve the first version again.
 - [ ] **Step 9:** Start n8n and `mailer` from `lab/compose.yaml`, with `orders-api.lab.test` mapped to `host-gateway`. You create the n8n owner and a key with the scopes `execution:list`, `execution:read` and `execution:retry`. From inside the n8n container, `http://orders-api.lab.test/health` must return 200.
-- [ ] **Step 10:** Connect `lab/approval_check.py`, a one-tool MCP server that asks yes or no through a resolver, to the Claude app you use. The dialog must appear, and both answers must reach the tool.
+- [x] **Step 10:** Connect `lab/approval_check.py`, a one-tool MCP server that asks yes or no through a resolver, to the Claude app you use. The dialog must appear, and both answers must reach the tool.
 - [ ] **Step 11:** Record what worked, the memory and disk used, and any surprises in `lab/setup.md`. Create the local repo with `lab/.env` in `.gitignore`, copy the design and this plan into `docs/`, and commit: `chore: add local n8n and coolify lab`
 
 ---
