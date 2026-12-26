@@ -9,6 +9,9 @@ description = "MCP server that links failed n8n runs to Coolify deployments"
 requires-python = ">=3.11"
 dependencies = ["mcp>=2.4,<3", "httpx>=0.28", "pydantic>=2"]
 
+[project.scripts]
+incident-mcp = "incident_mcp.server:main"
+
 [dependency-groups]
 dev = ["pytest>=9"]
 

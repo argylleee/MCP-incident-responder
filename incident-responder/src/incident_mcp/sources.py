@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import TypeAdapter
 
 from .clean import clean
@@ -22,8 +23,8 @@ from .models import App, Deployment, LogLine, Run, Step
 NO_DETAILS = "no details saved"
 
 
-class SourceError(Exception):
-    """n8n or Coolify could not answer. The message is safe to show."""
+class SourceError(ToolError):
+    """n8n or Coolify could not answer. The message is safe to show, so MCP passes it to the user as it is."""
 
 
 def host_of(url: object) -> str | None:
@@ -152,6 +153,9 @@ class LiveSource:
         self._coolify = _Service(
             "Coolify", coolify_url, "COOLIFY_TOKEN", {"Authorization": f"Bearer {coolify_token}"}, transport)
 
+    def now(self) -> datetime:
+        return datetime.now(timezone.utc)
+
     async def runs(self, since: datetime) -> list[Run]:
         found: list[Run] = []
         # shortcut: reads the details of passing runs too; fetch only failed ones if this gets slow
@@ -241,7 +245,7 @@ _snapshots = TypeAdapter(_Snapshot)
 
 
 async def save_snapshot(source: "LiveSource | ReplaySource", path: Path, since: datetime, expected: dict) -> None:
-    now = datetime.now(timezone.utc)
+    now = source.now()
     apps = await source.apps()
     snapshot = _Snapshot(
         saved_at=now,
@@ -262,7 +266,9 @@ class ReplaySource:
     def __init__(self, path: Path):
         self._saved = _snapshots.validate_json(path.read_bytes())
         self.expected = self._saved.expected
-        self.saved_at = self._saved.saved_at
+
+    def now(self) -> datetime:
+        return self._saved.saved_at  # so "the last 24 hours" means the hours before the recording
 
     async def runs(self, since: datetime) -> list[Run]:
         return [run for run in self._saved.runs if run.started_at > since]

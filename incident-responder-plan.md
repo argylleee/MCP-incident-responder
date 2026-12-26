@@ -195,10 +195,13 @@ The window runs from the last passing run to the first failing run. A release is
 | Only candidate, no pass since, and the failed step calls the app | strong |
 | Only candidate, no pass since, `rejected_data`, and an earlier step calls the app | strong |
 | Several candidates, or a run passed since | possible |
-| Several candidates, but only this app logged a new error after its release | strong |
 | `refused_login` or `timeout` from a service Coolify does not run | weak |
 
-- [ ] **Step 1:** Write the failing tests:
+Coolify drops a container's log when a release replaces it, so an error after a release cannot be shown to be new. Log lines are quoted as evidence and never change the strength.
+
+The same failure can return within 7 days. Each passing run followed by the failure starts its own window, and the newest window with a release is used. Without an earlier passing run, no release is blamed.
+
+- [x] **Step 1:** Write the failing tests:
 
 ```python
 def test_renamed_field_blames_release_and_wants_fresh_run(case_a):
@@ -226,10 +229,10 @@ async def test_unknown_incident_id_is_a_clear_error(replay_a):
         assert (await c.call_tool("investigate_incident", {"incident_id": "nope"})).is_error
 ```
 
-- [ ] **Step 2:** Run `pytest -q`. Expected: the new tests fail.
-- [ ] **Step 3:** Implement `ranking.py`, then `list_incidents(hours: int = 24)` and `investigate_incident(incident_id: str)`. Investigation looks back 7 days. `SourceError` becomes `ToolError`.
-- [ ] **Step 4:** Add the entry point `incident-mcp [--replay FILE]`. Without `--replay` it reads `N8N_URL`, `N8N_API_KEY`, `COOLIFY_URL` and `COOLIFY_TOKEN`.
-- [ ] **Step 5:** Run `pytest -q`. Expected: all pass. Then cause failure A in the lab and ask Claude what broke. It must name the release. Commit: `feat: link failed runs to the release that caused them`
+- [x] **Step 2:** Run `pytest -q`. Expected: the new tests fail.
+- [x] **Step 3:** Implement `ranking.py`, then `list_incidents(hours: int = 24)` and `investigate_incident(incident_id: str)`. Investigation looks back 7 days. `SourceError` becomes `ToolError`.
+- [x] **Step 4:** Add the entry point `incident-mcp [--replay FILE]`. Without `--replay` it reads `N8N_URL`, `N8N_API_KEY`, `COOLIFY_URL` and `COOLIFY_TOKEN`.
+- [ ] **Step 5:** Run `pytest -q`. Expected: all pass. Then cause failure A in the lab and ask Claude what broke. It must name the release. (Tests pass; the lab check is still to do.) Commit: `feat: link failed runs to the release that caused them`
 
 ---
 
