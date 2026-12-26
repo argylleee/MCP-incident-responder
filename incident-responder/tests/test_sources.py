@@ -106,10 +106,28 @@ async def test_one_run_can_be_read(source):
 
 async def test_retry_uses_saved_workflow_and_repeat_guard():
     seen = []
-    routes = {"POST /api/v1/executions/101/retry": {"id": "102"}}
-    assert await live_source(routes=routes, seen=seen).retry("101", "once") == "102"
+    routes = {"POST /api/v1/executions/101/retry": {"id": "102", "status": "success"}}
+    assert await live_source(routes=routes, seen=seen).retry("101", "once") == ("102", "success")
     assert json.loads(seen[0].content) == {"loadWorkflow": False}
     assert seen[0].headers["Idempotency-Key"] == "once"
+
+
+async def test_newest_retry_includes_one_that_still_runs():
+    def listed(request):
+        assert request.url.params["workflowId"] == "wf1"
+        running = request.url.params.get("status") == "running"
+        rows = [("104", "101", "10:08", "running")] if running else [
+            ("102", "101", "10:06", "error"), ("105", None, "10:09", "success"), ("101", None, "10:05", "error")]
+        return httpx.Response(200, json={"nextCursor": None, "data": [
+            {"id": i, "retryOf": of, "startedAt": f"2026-12-25T{at}:00.000Z", "status": status, "workflowId": "wf1"}
+            for i, of, at, status in rows]})
+    source = live_source(routes={"GET /api/v1/executions": listed})
+    assert (await source.newest_retry(await source.run("101"))).id == "104"
+
+
+async def test_run_without_a_retry_has_no_newest_retry(source, replay):
+    for each in (source, replay):
+        assert await each.newest_retry(await each.run("101")) is None
 
 
 # Talking to Coolify
@@ -233,7 +251,7 @@ async def test_replay_respects_the_time_window(replay):
 
 
 async def test_replay_actions_are_simulated(replay):
-    assert (await replay.retry("101", "once")).startswith("simulated-")
+    assert await replay.retry("101", "once") == ("simulated-101", "simulated")
     assert (await replay.roll_back("app1", "25c308a")).startswith("simulated-")
 
 

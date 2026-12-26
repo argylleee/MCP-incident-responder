@@ -37,11 +37,13 @@ async def test_tools_answer_over_mcp(replay_a):
         assert result.structured_content["causes"][0]["deployment_uuid"] == "d3"
 
 
-async def test_tools_are_marked_read_only(replay_a):
+async def test_only_the_reading_tools_are_marked_read_only(replay_a):
     async with Client(build_server(replay_a)) as c:
         tools = (await c.list_tools()).tools
-    assert {t.name for t in tools} == {"list_incidents", "investigate_incident", "read_app_logs"}
-    assert all(t.annotations.read_only_hint for t in tools)
+    reading = {"list_incidents", "investigate_incident", "read_app_logs"}
+    assert {t.name for t in tools} == reading | {"retry_run", "roll_back_app"}
+    assert {t.name for t in tools if t.annotations.read_only_hint} == reading
+    assert {t.name for t in tools if t.annotations.destructive_hint} == {"retry_run", "roll_back_app"}
 
 
 async def test_unknown_incident_id_is_a_clear_error(replay_a):

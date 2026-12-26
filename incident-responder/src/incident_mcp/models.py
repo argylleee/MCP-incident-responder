@@ -24,6 +24,7 @@ class Run:
     completed_steps: tuple[Step, ...]
     error: str
     http_status: int | None
+    retry_of: str | None = None
 
 
 @dataclass(frozen=True)

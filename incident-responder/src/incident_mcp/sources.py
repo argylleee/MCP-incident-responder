@@ -61,6 +61,7 @@ def parse_run(raw: dict) -> Run:
         completed_steps=tuple(_step(name, nodes) for name in order if name != failed_name),
         error=clean(" | ".join(dict.fromkeys(str(t) for t in texts if t))) or (NO_DETAILS if failed else ""),
         http_status=int(code) if code.isdigit() else None,
+        retry_of=str(raw["retryOf"]) if raw.get("retryOf") else None,
     )
 
 
@@ -147,6 +148,8 @@ class _Service:
 
 
 class LiveSource:
+    simulated = False
+
     def __init__(self, n8n_url: str, n8n_key: str, coolify_url: str, coolify_token: str,
                  transport: httpx.AsyncBaseTransport | None = None):
         self._n8n = _Service("n8n", n8n_url, "N8N_API_KEY", {"X-N8N-API-KEY": n8n_key}, transport)
@@ -157,9 +160,18 @@ class LiveSource:
         return datetime.now(timezone.utc)
 
     async def runs(self, since: datetime) -> list[Run]:
-        found: list[Run] = []
         # shortcut: reads the details of passing runs too; fetch only failed ones if this gets slow
-        params = {"includeData": "true", "startedAfter": _utc_text(since), "limit": "100"}
+        return await self._list_runs(since, includeData="true")
+
+    async def newest_retry(self, run: Run) -> Run | None:
+        # n8n lists running runs only when asked. They come first, so one that ends in between is not missed.
+        found = [*await self._list_runs(run.started_at, workflowId=run.workflow_id, status="running"),
+                 *await self._list_runs(run.started_at, workflowId=run.workflow_id)]
+        return max((r for r in found if r.retry_of == run.id), key=lambda r: r.started_at, default=None)
+
+    async def _list_runs(self, since: datetime, **filters: str) -> list[Run]:
+        found: list[Run] = []
+        params = {"startedAfter": _utc_text(since), "limit": "100"} | filters
         while True:
             page = await self._n8n.json("GET", "executions", params=params)
             with self._n8n.reading():
@@ -174,12 +186,13 @@ class LiveSource:
         with self._n8n.reading():
             return parse_run(raw)
 
-    async def retry(self, run_id: str, key: str) -> str:
-        """Retry a run and return the new run's ID. n8n ignores a repeat that has the same key."""
+    async def retry(self, run_id: str, key: str) -> tuple[str, str]:
+        """Retry a run and return the new run's ID and status. n8n ignores a repeat that has the same key."""
+        # n8n answers when the new run ends, which can take much longer than other requests.
         raw = await self._n8n.json("POST", "executions", run_id, "retry",
-                                   json={"loadWorkflow": False}, headers={"Idempotency-Key": key})
+                                   json={"loadWorkflow": False}, headers={"Idempotency-Key": key}, timeout=300)
         with self._n8n.reading():
-            return str(raw["id"])
+            return str(raw["id"]), str(raw.get("status") or "unknown")
 
     async def apps(self) -> list[App]:
         listed = await self._coolify.json("GET", "applications")
@@ -263,6 +276,8 @@ async def save_snapshot(source: "LiveSource | ReplaySource", path: Path, since: 
 class ReplaySource:
     """Answers from a snapshot. Retries and rollbacks change nothing."""
 
+    simulated = True
+
     def __init__(self, path: Path):
         self._saved = _snapshots.validate_json(path.read_bytes())
         self.expected = self._saved.expected
@@ -279,6 +294,9 @@ class ReplaySource:
                 return run
         raise SourceError(f"The recording has no run {run_id}.")
 
+    async def newest_retry(self, run: Run) -> Run | None:
+        return max((r for r in self._saved.runs if r.retry_of == run.id), key=lambda r: r.started_at, default=None)
+
     async def apps(self) -> list[App]:
         return self._saved.apps
 
@@ -291,8 +309,8 @@ class ReplaySource:
     async def rollback_commits(self, app_uuid: str) -> list[str]:
         return self._saved.rollback_commits.get(app_uuid, [])
 
-    async def retry(self, run_id: str, key: str) -> str:
-        return f"simulated-{run_id}"
+    async def retry(self, run_id: str, key: str) -> tuple[str, str]:
+        return f"simulated-{run_id}", "simulated"
 
     async def roll_back(self, app_uuid: str, commit: str) -> str:
         return f"simulated-{commit}"

@@ -276,7 +276,7 @@ async def test_unknown_incident_id_is_a_clear_error(replay_a):
 
 ### Task 6: Retry and roll back after approval
 
-**Files:** modify `server.py`; create `tests/test_actions.py`
+**Files:** modify `server.py`, `sources.py` and `models.py`; create `tests/test_actions.py`
 
 **Produces:** `retry_run(run_id: str)` and `roll_back_app(app_name: str, commit: str)`; an activity log at `~/.incident-mcp/activity.jsonl`.
 
@@ -284,7 +284,11 @@ Each tool gets its approval from a resolver that returns `Elicit(message, Approv
 
 Fingerprints: for a retry, the run's status and `retry_success_id`, plus the ID of its newest retry. For a rollback, the app's newest deployment ID.
 
-- [ ] **Step 1:** Write the failing tests, using a fake source that counts calls to `retry` and `roll_back`:
+MCP keeps an approval valid for 10 minutes and accepts it again if the question has not changed. So the question names everything in the fingerprint, and only one action runs at a time.
+
+n8n leaves running runs out of its list unless asked for them, so the newest retry needs a second request with `status=running`. n8n answers a retry when the new run ends, so that request may take up to 5 minutes. If the answer is lost, the tool says that the action may still have happened.
+
+- [x] **Step 1:** Write the failing tests, using a fake source that counts calls to `retry` and `roll_back`:
 
 ```python
 @pytest.mark.parametrize("answer", ["decline", "cancel", "accept_false", "no_dialog_support"])
@@ -301,10 +305,10 @@ async def test_replay_actions_are_labelled_simulated(): ...
 async def test_every_request_answer_and_result_is_logged(): ...
 ```
 
-- [ ] **Step 2:** Run `pytest -q tests/test_actions.py`. Expected: all fail.
-- [ ] **Step 3:** Implement. Send n8n an `Idempotency-Key` made once per approval. Use `loadWorkflow: false`. Warn when the failed step is not `GET` and the error kind is `timeout`, `server_error` or `no_connection`. If the activity log cannot be written, refuse the action.
-- [ ] **Step 4:** Run `pytest -q`. Expected: all pass. In the lab, cause failure B, then approve a rollback and a retry through Claude. The run must pass and `mailer` must count one email. Cause F and decline the retry. The count must not change.
-- [ ] **Step 5:** Commit: `feat: add retry and rollback behind approval`
+- [x] **Step 2:** Run `pytest -q tests/test_actions.py`. Expected: all fail.
+- [x] **Step 3:** Implement. Send n8n an `Idempotency-Key` made once per approval. Use `loadWorkflow: false`. Warn when the failed step is not `GET` and the error kind is `timeout`, `server_error` or `no_connection`. If the activity log cannot be written, refuse the action.
+- [ ] **Step 4:** Run `pytest -q`. Expected: all pass (done 27 December 2026). Still to do in the lab: cause failure B, then approve a rollback and a retry through Claude. The run must pass and `mailer` must count one email. Cause F and decline the retry. The count must not change.
+- [x] **Step 5:** Commit: `feat: add retry and rollback behind approval`
 
 ---
 
