@@ -110,13 +110,13 @@ async def test_nothing_is_sent_without_a_yes(lab, tool, answer, mode):
 
 
 @BOTH
-async def test_form_without_a_tick_says_why_nothing_was_sent(lab, tool):
-    assert "without a tick" in await lab.call(tool, REFUSALS["accept_false"])
-    assert "without a tick" in lab.events[-1]["detail"]
+async def test_form_without_approve_checked_says_why_nothing_was_sent(lab, tool):
+    assert "without Approve checked" in await lab.call(tool, REFUSALS["accept_false"])
+    assert "without Approve checked" in lab.events[-1]["detail"]
     box = lab.form["properties"]["approve"]
-    assert "Tick" in box["title"] and "Tick" in box["description"]
+    assert (box["title"], box["description"]) == ("Approve", "Approve this action")
     assert lab.form["required"] == ["approve"]
-    assert "without a tick" not in await lab.call(tool, REFUSALS["decline"])
+    assert "without Approve checked" not in await lab.call(tool, REFUSALS["decline"])
 
 
 @BOTH
