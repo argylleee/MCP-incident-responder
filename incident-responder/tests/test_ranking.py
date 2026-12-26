@@ -99,7 +99,7 @@ def test_later_pass_makes_release_only_possible():
 @pytest.mark.parametrize("status, error", [(401, ""), (None, "timeout of 10000ms exceeded")])
 def test_outside_service_login_or_timeout_makes_release_weak(status, error):
     d = diagnose([passed(0), failed(5, status=status, error=error)], [release(4)])
-    assert d.causes[0].strength == "weak" and d.advice == "unknown"
+    assert [c.strength for c in d.causes if c.kind == "release"] == ["weak"]
 
 
 def test_outside_service_error_after_release_is_only_possible():
@@ -155,3 +155,92 @@ def test_app_log_is_evidence_but_never_changes_the_strength():
 def test_evidence_says_whether_settings_changed(changed, words):
     d = diagnose([passed(0), failed(5)], [release(4, settings_changed=changed)])
     assert any(words in e for e in d.causes[0].evidence_for)
+
+
+# Failures B to F
+
+CONFIRM = Step("Confirm order", "POST", "orders-api.lab.test")
+TIMEOUT = dict(status=None, error="connection was aborted | timeout of 10000ms exceeded")
+
+
+def top(diagnosis):
+    return diagnosis.causes[0].kind, diagnosis.causes[0].strength, diagnosis.advice
+
+
+def test_b_missing_setting_blames_release_and_names_the_setting():
+    logs = {"app1": [LogLine(at(5), "Traceback (most recent call last):"), LogLine(at(5), "KeyError: 'ORDERS_KEY'")]}
+    d = diagnose([passed(0), failed(5, step=FETCH, before=(), status=500)], [release(4)], logs)
+    assert top(d) == ("release", "strong", "roll_back_then_retry")
+    assert "ORDERS_KEY" in d.note
+
+
+def test_c_slow_release_is_blamed():
+    d = diagnose([passed(0), failed(5, step=FETCH, before=(), **TIMEOUT)], [release(4)])
+    assert top(d) == ("release", "strong", "roll_back_then_retry")
+
+
+@pytest.mark.parametrize("restart_only", [True, False])  # even a good release leaves a short gap
+def test_d_restart_during_a_run_wants_a_retry(restart_only):
+    d = diagnose([passed(0), failed(5, step=FETCH, before=(), status=502), passed(6)],
+                 [release(5.2, restart_only=restart_only)])
+    assert top(d) == ("restart", "strong", "retry")
+
+
+def test_e_expired_login_is_blamed_instead_of_the_harmless_release():
+    d = diagnose([passed(0), failed(5, status=401, error="token expired")], [release(4)])
+    assert top(d) == ("login", "strong", "replace_login")
+    assert [(c.kind, c.strength) for c in d.causes[1:]] == [("release", "weak")]
+
+
+def test_f_slow_reply_wants_a_check_before_any_retry():
+    d = diagnose([passed(0), failed(5, **TIMEOUT)], [])
+    assert top(d) == ("slow_reply", "strong", "check_before_retry")
+
+
+def test_f_near_a_harmless_release_never_suggests_a_retry():
+    d = diagnose([passed(0), failed(5, **TIMEOUT), passed(6)], [release(5)])
+    assert top(d) == ("slow_reply", "strong", "check_before_retry")
+
+
+def test_login_and_slow_reply_need_no_earlier_pass():
+    assert top(diagnose([failed(5, status=403)], [])) == ("login", "strong", "replace_login")
+    assert top(diagnose([failed(5, **TIMEOUT)], [])) == ("slow_reply", "strong", "check_before_retry")
+
+
+@pytest.mark.parametrize("changes", [dict(status=401), TIMEOUT])
+def test_unknown_address_makes_outside_causes_only_possible(changes):
+    d = diagnose([failed(5, step=Step("Send email", "POST", None), **changes)], [])
+    assert d.causes[0].strength == "possible" and d.advice == "unknown"
+
+
+def test_slow_read_from_outside_is_not_a_slow_reply():
+    d = diagnose([failed(5, step=Step("Get rates", "GET", "rates"), **TIMEOUT)], [])
+    assert (d.causes, d.advice) == ([], "unknown")
+
+
+def test_rejected_data_near_a_release_is_not_a_restart():
+    d = diagnose([passed(0), failed(5, step=CONFIRM), passed(6)], [release(5)])
+    assert [c.kind for c in d.causes] == ["release"] and d.advice == "unknown"
+
+
+def test_quick_rollback_is_not_a_restart():
+    runs = [passed(0), failed(4.5, step=FETCH, before=(), status=500), passed(6)]
+    rollback = release(5.3, started_at=at(5), rollback=True)
+    assert [c.kind for c in diagnose(runs, [rollback, release(4)]).causes] == ["release"]
+
+
+@pytest.mark.parametrize("runs, deployments", [
+    ([passed(0), failed(5), failed(7), passed(8)], [release(5)]),       # still failing two minutes later
+    ([passed(0), failed(5), passed(6)], [release(3.9)]),                # over a minute after the swap
+    ([passed(0), failed(5), passed(6)], [release(5, app=OTHER)]),       # another app
+    ([passed(0), failed(5)], [release(5, restart_only=True)]),          # nothing has passed since
+])
+def test_restart_needs_a_short_overlap_and_a_later_pass(runs, deployments):
+    runs = [r if r.status == "success" else failed((r.started_at - START).seconds / 60, FETCH, (), 502) for r in runs]
+    assert "restart" not in [c.kind for c in diagnose(runs, deployments).causes]
+
+
+@pytest.mark.parametrize("changes", [dict(status=401), TIMEOUT])
+def test_refusal_or_timeout_from_our_own_app_points_at_the_release(changes):
+    d = diagnose([passed(0), failed(5, step=CONFIRM, **changes)], [release(4)])
+    assert [(c.kind, c.strength) for c in d.causes] == [("release", "strong")]

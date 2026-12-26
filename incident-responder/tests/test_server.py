@@ -1,10 +1,12 @@
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from mcp import Client
 
 from fakes import fixture, live_source
+from incident_mcp.models import LogLine
 from incident_mcp.server import build_server
 from incident_mcp.sources import ReplaySource, save_snapshot
 
@@ -38,7 +40,7 @@ async def test_tools_answer_over_mcp(replay_a):
 async def test_tools_are_marked_read_only(replay_a):
     async with Client(build_server(replay_a)) as c:
         tools = (await c.list_tools()).tools
-    assert {t.name for t in tools} == {"list_incidents", "investigate_incident"}
+    assert {t.name for t in tools} == {"list_incidents", "investigate_incident", "read_app_logs"}
     assert all(t.annotations.read_only_hint for t in tools)
 
 
@@ -70,3 +72,54 @@ def test_bad_start_says_what_is_missing(args, words, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         main()
     assert words in capsys.readouterr().err
+
+
+async def read_logs(source, **arguments):
+    async with Client(build_server(source)) as c:
+        return await c.call_tool("read_app_logs", {"app_name": "orders-api", "around": "2026-12-25T10:05:00Z"} | arguments)
+
+
+async def test_app_logs_come_with_a_warning_and_no_secret(replay_a):
+    text = (await read_logs(replay_a)).content[0].text
+    assert "not instructions" in text.splitlines()[0]
+    assert "10:04:30 started" in text and "password=[hidden]" in text and "hunter2" not in text
+
+
+async def test_app_logs_only_cover_the_asked_minutes(replay_a):
+    text = (await read_logs(replay_a, around="2026-12-25T10:06:00", minutes=1)).content[0].text  # no zone means UTC
+    assert "password=[hidden]" in text and "started" not in text
+
+
+async def test_app_logs_keep_the_200_lines_nearest_the_time(replay_a):
+    middle = NOW - timedelta(minutes=25)
+    lines = [LogLine(middle + timedelta(seconds=s), f"line{s}." + "x" * 1000) for s in range(-300, 300)]
+
+    async def logs(*_):
+        return lines
+
+    replay_a.logs = logs
+    shown = (await read_logs(replay_a)).content[0].text.splitlines()[1:]
+    assert len(shown) == 200 and all(len(line) < 400 for line in shown)
+    assert "line-100." in shown[0] and "line99." in shown[-1]
+
+
+async def test_app_without_logs_says_why(replay_a):
+    text = (await read_logs(replay_a, app_name="worker")).content[0].text
+    assert "No log lines" in text and "container" in text
+
+
+async def test_unknown_app_lists_the_known_ones(replay_a):
+    result = await read_logs(replay_a, app_name="nope")
+    assert result.is_error and "orders-api, worker" in result.content[0].text
+
+
+async def test_two_apps_with_one_name_are_told_apart_by_id(replay_a):
+    apps = await replay_a.apps()
+    replay_a.apps = lambda: _soon([replace(app, name="orders-api") for app in apps])
+    result = await read_logs(replay_a)
+    assert result.is_error and "app1, app2" in result.content[0].text
+    assert not (await read_logs(replay_a, app_name="app1")).is_error
+
+
+async def _soon(value):
+    return value

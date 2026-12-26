@@ -3,7 +3,7 @@
 import hashlib
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from .models import App, Deployment, LogLine, Run
@@ -104,6 +104,75 @@ def rank(incident: Incident, runs: list[Run], apps: list[App], deployments: list
     workflow_id = next(run.workflow_id for run in runs if run.id in ids)
     history = sorted((run for run in runs if run.workflow_id == workflow_id), key=lambda r: r.started_at)
 
+    direct = _restart(incident, history, apps, deployments) or _outside_service(incident, history, apps)
+    releases, release_advice, note = _releases(incident, history, apps, deployments, logs)
+    causes = sorted([*([direct] if direct else []), *releases],
+                    key=lambda c: ("strong", "possible", "weak").index(c.strength))
+    if not causes or causes[0].strength != "strong":
+        return Diagnosis(incident, causes, "unknown", note)
+    if causes[0].kind == "restart":
+        return Diagnosis(incident, causes, "retry", "The app was being replaced for a moment, and later runs passed.")
+    if causes[0].kind == "login":
+        return Diagnosis(incident, causes, "replace_login",
+                         "Replace the key or token that this step uses. A rollback would not change it.")
+    if causes[0].kind == "slow_reply":
+        return Diagnosis(incident, causes, "check_before_retry",
+                         "The step may already have done its work, so a retry could do it twice. Check the service first.")
+    return Diagnosis(incident, causes, release_advice, note)
+
+
+def _restart(incident: Incident, history: list[Run], apps: list[App], deployments: list[Deployment]) -> Cause | None:
+    """The app the step called was being replaced, and the next run passed without any further deployment."""
+    if incident.kind in ("rejected_data", "refused_login"):
+        return None  # the app answered, so it was up
+    ids = set(incident.run_ids)
+    newest = max(i for i, run in enumerate(history) if run.id in ids)
+    next_pass = next((run for run in history[newest:] if run.status == "success"), None)
+    streak = []
+    for run in reversed(history[: newest + 1]):
+        if run.status == "success":
+            break
+        if run.id in ids:
+            streak.append(run)
+    app = app_for_host(streak[0].failed_step.host, apps) if streak[0].failed_step else None
+    if not next_pass or not app:
+        return None
+    own = [d for d in deployments if d.app_uuid == app.uuid]
+    for d in own:
+        overlaps = all(d.started_at <= (run.stopped_at or run.started_at)
+                       and run.started_at <= d.finished_at + timedelta(seconds=60) for run in streak)
+        replaced = any(d.finished_at < other.finished_at <= next_pass.started_at for other in own)
+        if overlaps and not replaced:
+            return Cause("restart", "strong", f"{app.name} was being replaced at {_clock(d.finished_at)}", d.uuid, [
+                f"The failure at {_clock(streak[0].started_at)} was within a minute of the deployment.",
+                f"The workflow passed again at {_clock(next_pass.started_at)} with no further deployment.",
+            ], [])
+    return None
+
+
+def _outside_service(incident: Incident, history: list[Run], apps: list[App]) -> Cause | None:
+    """The step called a service that Coolify does not run, and the service refused it or answered too late."""
+    ids = set(incident.run_ids)
+    step = next(run for run in reversed(history) if run.id in ids).failed_step
+    if not step or app_for_host(step.host, apps):
+        return None
+    strength: Strength = "strong" if step.host else "possible"
+    against = [] if step.host else ["The address is only known while the workflow runs, so it may be a Coolify app."]
+    where = step.host or "an unknown address"
+    if incident.kind == "refused_login":
+        return Cause("login", strength, f"{where} refused the login", None,
+                     [f'"{step.name}" calls {where}, which refused its key or token.'], against)
+    if incident.kind == "timeout" and step.method != "GET":
+        return Cause("slow_reply", strength, f"{where} replied too late", None,
+                     [f'"{step.name}" sent a request to {where} and stopped waiting for the reply.'], against)
+    return None
+
+
+def _releases(incident: Incident, history: list[Run], apps: list[App], deployments: list[Deployment],
+              logs: dict[str, list[LogLine]]) -> tuple[list[Cause], Advice, str]:
+    """Releases between a passing run and the failure, with the advice and note to use if one is to blame."""
+    ids = set(incident.run_ids)
+
     # The same failure can come back days later, so each pass followed by this failure is its own window.
     windows: list[tuple[Run, Run]] = []
     last_pass = None
@@ -130,7 +199,7 @@ def rank(incident: Incident, runs: list[Run], apps: list[App], deployments: list
         else:
             note = ("No release of an app this workflow is known to call finished between "
                     "the last passing run and the first failure.")
-        return Diagnosis(incident, [], "unknown", note)
+        return [], "unknown", note
 
     passed_since = any(r.status == "success" and r.started_at > first_failure.started_at for r in history)
     failing_app = app_for_host(first_failure.failed_step.host, apps) if first_failure.failed_step else None
@@ -150,7 +219,7 @@ def rank(incident: Incident, runs: list[Run], apps: list[App], deployments: list
         ]
         # Coolify drops the old container's log at a release, so there is nothing to show that an error is new.
         # That is why a log line is quoted here and never changes the strength.
-        logged = next((line.text for line in logs.get(app.uuid, [])
+        logged = next((line.text[:200] for line in logs.get(app.uuid, [])
                        if line.at >= release.started_at and re.search(r"(error|exception|fatal)\b", line.text, re.I)), None)
         if logged:
             evidence_for.append(f"{app.name} logged after the release: {logged}")
@@ -172,12 +241,15 @@ def rank(incident: Incident, runs: list[Run], apps: list[App], deployments: list
                             release.uuid, evidence_for, evidence_against))
 
     if causes[0].strength != "strong":
-        return Diagnosis(incident, causes, "unknown", "The evidence does not single out one release.")
+        return causes, "unknown", "The evidence does not single out one cause."
     if incident.kind == "rejected_data" and gave_data:
-        return Diagnosis(incident, causes, "roll_back_then_fresh_run",
-                         "A retry reuses the data saved by the earlier steps, so it would fail again even after a "
-                         "rollback. Start a fresh run instead.")
-    return Diagnosis(incident, causes, "roll_back_then_retry", "A retry before the rollback would meet the same release.")
+        return causes, "roll_back_then_fresh_run", (
+            "A retry reuses the data saved by the earlier steps, so it would fail again even after a rollback. "
+            "Start a fresh run instead.")
+    note = "A retry before the rollback would meet the same release."
+    if logged:
+        note += f' {app.name} logged: "{logged}"'
+    return causes, "roll_back_then_retry", note
 
 
 def _clock(at: datetime) -> str:
