@@ -80,6 +80,7 @@ class Lab:
     async def call(self, tool, answer=YES, meanwhile=None, mode="auto", source=None):
         async def dialog(_, params):
             self.dialogs.append(params.message)
+            self.form = params.requested_schema
             if meanwhile:
                 meanwhile()
             return answer
@@ -106,6 +107,16 @@ async def test_nothing_is_sent_without_a_yes(lab, tool, answer, mode):
     assert lab.sent == []
     assert "nothing was" in text
     assert len(lab.dialogs) == (answer != "no_dialog_support")
+
+
+@BOTH
+async def test_form_without_a_tick_says_why_nothing_was_sent(lab, tool):
+    assert "without a tick" in await lab.call(tool, REFUSALS["accept_false"])
+    assert "without a tick" in lab.events[-1]["detail"]
+    box = lab.form["properties"]["approve"]
+    assert "Tick" in box["title"] and "Tick" in box["description"]
+    assert lab.form["required"] == ["approve"]
+    assert "without a tick" not in await lab.call(tool, REFUSALS["decline"])
 
 
 @BOTH

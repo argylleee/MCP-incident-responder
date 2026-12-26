@@ -33,7 +33,9 @@ Check = Callable[[], Awaitable[tuple[tuple, str]]]
 
 
 class Approval(BaseModel):
-    approve: bool = Field(description="Approve this action")
+    # Apps show a checkbox and a separate button, and the button alone does not approve.
+    approve: bool = Field(title="Tick to approve",
+                          description="Tick this box to approve. Without a tick, nothing is sent.")
 
 
 def build_server(source: LiveSource | ReplaySource, activity_log: Path = ACTIVITY_LOG) -> MCPServer:
@@ -126,9 +128,12 @@ def build_server(source: LiveSource | ReplaySource, activity_log: Path = ACTIVIT
     async def act(key: Key, answer: ElicitationResult[Approval], check: Check,
                   send: Callable[[], Awaitable[str]]) -> str:
         state_when_asked = asked.pop(key, None)
-        if not isinstance(answer, AcceptedElicitation) or not answer.data.approve:
+        if not isinstance(answer, AcceptedElicitation):
             record("not approved", key, answer.action)
             return "Not approved, so nothing was sent."
+        if not answer.data.approve:
+            record("not approved", key, "form sent without a tick")
+            return "The form came back without a tick in the approval box, so nothing was sent."
         async with one_at_a_time:  # a second approval waits, then sees what the first one changed
             with refusals_recorded(key):
                 state, _ = await check()
